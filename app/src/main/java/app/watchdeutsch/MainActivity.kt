@@ -1,16 +1,11 @@
 package app.watchdeutsch
 
-import android.Manifest
-import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
-import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,8 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -56,20 +52,15 @@ import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val translator = PhraseTranslator()
-    private val spanish by lazy { OfflineSpanish(applicationContext) }
-    private val spanishReady = mutableStateOf(false)
 
     override fun onDestroy() {
         translator.close()
-        spanish.close()
         super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = Store(applicationContext)
-        // Loading takes ~5 s on the watch, so start now and keep it while the app is open.
-        spanish.load { spanishReady.value = true }
         setContent {
             MaterialTheme {
                 AppScaffold {
@@ -84,7 +75,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("cards") { CardsScreen(store) }
-                        composable("search") { SearchScreen(store, translator, spanish, spanishReady.value) }
+                        composable("search") { SearchScreen(store, translator) }
                         composable("situations") {
                             SituationsScreen(store) { index -> nav.navigate("situation/$index") }
                         }
@@ -274,13 +265,6 @@ private fun CardsScreen(store: Store) {
     }
 }
 
-/** Reduces a spoken question like "¿cómo se dice la casa en alemán?" to "la casa". */
-private fun cleanSpoken(text: String): String =
-    text.trim()
-        .trimEnd('?', '.', '!')
-        .replace(Regex("^¿?c[oó]mo se dice\\s+", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s+en alem[aá]n$", RegexOption.IGNORE_CASE), "")
-
 private fun withoutArticle(text: String): String =
     text.replace(Regex("^(el|la|los|las|un|una)\\s+", RegexOption.IGNORE_CASE), "")
 
@@ -288,13 +272,9 @@ private fun withoutArticle(text: String): String =
 private fun SearchScreen(
     store: Store,
     translator: PhraseTranslator,
-    spanish: OfflineSpanish,
-    spanishReady: Boolean,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var fromGerman by rememberSaveable { mutableStateOf(false) }
-    var listeningGerman by rememberSaveable { mutableStateOf(false) }
-    var autoStarted by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Card?>(null) }
     var translation by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<Card>()) }
@@ -323,95 +303,47 @@ private fun SearchScreen(
         }
     }
 
-    val recognizer = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-        if (result.resultCode == Activity.RESULT_OK && !heard.isNullOrEmpty()) {
-            fromGerman = listeningGerman
-            query = cleanSpoken(heard.first())
-            selected = null
-        }
-    }
-    val listen = { german: Boolean ->
-        listeningGerman = german
-        recognizer.launch(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (german) "de-DE" else "es-ES"),
-        )
-    }
-    // Spanish runs offline with Vosk; German still goes through the system recognizer.
-    val context = LocalContext.current
-    var hearing by remember { mutableStateOf<String?>(null) }
-    var waitingForModel by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { spanish.stop() } }
-    val listenSpanish = {
-        hearing = ""
-        spanish.listen(onPartial = { hearing = it }) { heard ->
-            hearing = null
-            if (heard != null) {
-                fromGerman = false
-                query = cleanSpoken(heard)
-                selected = null
-            }
-        }
-    }
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) listenSpanish() else listen(false)
-    }
-    val tapSpanish = {
-        when {
-            hearing != null -> spanish.stop().also { hearing = null }
-            !spanishReady -> waitingForModel = true
-            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ->
-                listenSpanish()
-            else -> micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-    LaunchedEffect(spanishReady) {
-        if (spanishReady && (!autoStarted || waitingForModel)) {
-            autoStarted = true
-            waitingForModel = false
-            tapSpanish()
-        }
-    }
-
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxWidth()) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = { tapSpanish() },
+                        onClick = { fromGerman = false },
                         modifier = Modifier.weight(1f),
-                        label = {
-                            Text(
-                                when {
-                                    hearing != null -> "■ Parar"
-                                    !spanishReady -> "⏳ ES"
-                                    else -> "🎤 ES"
-                                },
-                            )
-                        },
+                        colors = if (fromGerman) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
+                        label = { Text("ES→DE") },
                     )
                     Button(
-                        onClick = { listen(true) },
+                        onClick = { fromGerman = true },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.filledTonalButtonColors(),
-                        label = { Text("🎤 DE") },
+                        colors = if (fromGerman) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                        label = { Text("DE→ES") },
                     )
                 }
             }
-            hearing?.let { heard ->
-                item {
-                    Text(
-                        heard.ifEmpty { "Habla…" },
-                        fontSize = 15.sp,
+            item {
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it; selected = null },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 17.sp,
                         textAlign = TextAlign.Center,
-                    )
-                }
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            if (query.isEmpty()) {
+                                Text("Escribe…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            if (hearing == null && query.isNotBlank()) {
+            if (query.isNotBlank()) {
                 item {
                     Text(
                         "“$query”",

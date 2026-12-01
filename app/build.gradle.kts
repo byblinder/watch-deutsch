@@ -43,7 +43,4 @@ dependencies {
     implementation("androidx.wear.compose:compose-material3:1.7.2")
     implementation("androidx.wear.compose:compose-navigation:1.7.2")
     implementation("com.google.mlkit:translate:17.0.3")
-    // Offline Spanish speech; JNA must come as the AAR to get its native libraries.
-    implementation("com.alphacephei:vosk-android:0.3.75") { exclude(group = "net.java.dev.jna") }
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
 }
