@@ -285,7 +285,8 @@ private class Question(val card: Card, val options: List<String>)
 
 @Composable
 private fun ExamScreen(store: Store) {
-    val questions = remember {
+    var round by remember { mutableIntStateOf(0) }
+    val questions = remember(round) {
         val learned = store.learned().shuffled().take(EXAM_SIZE)
         learned.map { card ->
             val wrong = store.cards
@@ -317,6 +318,13 @@ private fun ExamScreen(store: Store) {
             if (index >= questions.size) {
                 item { Text("Resultado", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                 item { Text("$score / ${questions.size}", fontSize = 28.sp, color = MaterialTheme.colorScheme.primary) }
+                item {
+                    Button(
+                        onClick = { round++; index = 0; score = 0 },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Repetir") },
+                    )
+                }
                 return@ScalingLazyColumn
             }
             val question = questions[index]
