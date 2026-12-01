@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,10 +72,12 @@ class MainActivity : ComponentActivity() {
                                 store = store,
                                 onCards = { nav.navigate("cards") },
                                 onSearch = { nav.navigate("search") },
+                                onExam = { nav.navigate("exam") },
                                 onSituations = { nav.navigate("situations") },
                             )
                         }
                         composable("cards") { CardsScreen(store) }
+                        composable("exam") { ExamScreen(store) }
                         composable("search") { SearchScreen(store, translator) }
                         composable("situations") {
                             SituationsScreen(store) { index -> nav.navigate("situation/$index") }
@@ -90,7 +93,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HomeScreen(store: Store, onCards: () -> Unit, onSearch: () -> Unit, onSituations: () -> Unit) {
+private fun HomeScreen(store: Store, onCards: () -> Unit, onSearch: () -> Unit, onExam: () -> Unit, onSituations: () -> Unit) {
     var pending by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) { pending = withContext(Dispatchers.Default) { store.queue().size } }
     val list = rememberScalingLazyListState()
@@ -118,6 +121,14 @@ private fun HomeScreen(store: Store, onCards: () -> Unit, onSearch: () -> Unit, 
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     label = { Text("¿Cómo se dice?") },
+                )
+            }
+            item {
+                Button(
+                    onClick = onExam,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    label = { Text("Examen") },
                 )
             }
             item {
@@ -267,6 +278,87 @@ private fun CardsScreen(store: Store) {
 
 private fun withoutArticle(text: String): String =
     text.replace(Regex("^(el|la|los|las|un|una)\\s+", RegexOption.IGNORE_CASE), "")
+
+private const val EXAM_SIZE = 10
+
+private class Question(val card: Card, val options: List<String>)
+
+@Composable
+private fun ExamScreen(store: Store) {
+    val questions = remember {
+        val learned = store.learned().shuffled().take(EXAM_SIZE)
+        learned.map { card ->
+            val wrong = store.cards
+                .filter { it.translation != card.translation }
+                .shuffled()
+                .take(3)
+                .map { it.translation }
+            Question(card, (wrong + card.translation).shuffled())
+        }
+    }
+    var index by remember { mutableIntStateOf(0) }
+    var score by remember { mutableIntStateOf(0) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    val list = rememberScalingLazyListState()
+    LaunchedEffect(index) { list.scrollToItem(0) }
+
+    ScreenScaffold(scrollState = list) { padding ->
+        ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxWidth()) {
+            if (questions.isEmpty()) {
+                item {
+                    Text(
+                        "Aprende tarjetas primero",
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                return@ScalingLazyColumn
+            }
+            if (index >= questions.size) {
+                item { Text("Resultado", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                item { Text("$score / ${questions.size}", fontSize = 28.sp, color = MaterialTheme.colorScheme.primary) }
+                return@ScalingLazyColumn
+            }
+            val question = questions[index]
+            item {
+                Text(
+                    "${index + 1}/${questions.size}  ${question.card.german}",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            items(question.options) { option ->
+                val correct = option == question.card.translation
+                Button(
+                    onClick = {
+                        if (chosen == null) {
+                            chosen = option
+                            if (correct) score++
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = when {
+                        chosen == null -> ButtonDefaults.filledTonalButtonColors()
+                        correct -> ButtonDefaults.buttonColors()
+                        option == chosen -> ButtonDefaults.filledVariantButtonColors()
+                        else -> ButtonDefaults.filledTonalButtonColors()
+                    },
+                    label = { Text(option) },
+                )
+            }
+            if (chosen != null) {
+                item {
+                    Button(
+                        onClick = { chosen = null; index++ },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (index == questions.size - 1) "Ver resultado" else "Siguiente") },
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SearchScreen(

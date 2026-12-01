@@ -97,6 +97,9 @@ class Store(private val context: Context) {
             .apply()
     }
 
+    /** Cards already seen at least once; the exam draws from these. */
+    fun learned(): List<Card> = cards.filter { load(it) != null }
+
     fun search(query: String): List<Card> {
         val q = normalize(query)
         if (q.isEmpty()) return emptyList()
