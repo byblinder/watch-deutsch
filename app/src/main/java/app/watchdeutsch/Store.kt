@@ -3,12 +3,7 @@ package app.watchdeutsch
 import android.content.Context
 import org.json.JSONArray
 import java.text.Normalizer
-import java.time.LocalDate
-import kotlin.math.roundToInt
 
-private const val NEW_CARDS_PER_DAY = 10
-private const val RETRY_MILLIS = 10 * 60 * 1000L
-private const val DAY_MILLIS = 24 * 60 * 60 * 1000L
 private val MARKS = Regex("\\p{M}+")
 private val PUNCTUATION = Regex("[^\\p{L}\\p{N} ]")
 private val SPACES = Regex("\\s+")
@@ -23,11 +18,34 @@ data class Card(
     val german = listOfNotNull(article, word).joinToString(" ")
 }
 
+enum class Section(val title: String) {
+    Der("der"),
+    Die("die"),
+    Das("das"),
+    Verbs("Verbos"),
+    Pronouns("Pronombres"),
+    Useful("Útiles"),
+}
+
+private val PRONOUNS = setOf(
+    "ich", "du", "er", "sie", "es", "wir", "ihr", "sie (Plural)", "Sie (Höflichkeitsform)",
+    "mein / meine", "dein / deine",
+)
+private val NOT_VERBS = setOf("einverstanden", "morgen", "insofern")
+
+fun sectionOf(card: Card): Section = when {
+    card.article == "der" -> Section.Der
+    card.article == "die" -> Section.Die
+    card.article == "das" -> Section.Das
+    card.word in PRONOUNS -> Section.Pronouns
+    card.word == "sein" -> Section.Verbs
+    card.word !in NOT_VERBS && listOf("en", "ln", "rn").any { card.word.endsWith(it) } -> Section.Verbs
+    else -> Section.Useful
+}
+
 data class Phrase(val spanish: String, val german: String)
 
 data class Situation(val title: String, val phrases: List<Phrase>)
-
-private data class Srs(val ease: Double, val interval: Int, val reps: Int, val dueAt: Long)
 
 class Store(private val context: Context) {
     private val prefs by lazy { context.getSharedPreferences("srs", Context.MODE_PRIVATE) }
@@ -65,40 +83,14 @@ class Store(private val context: Context) {
         }
     }
 
-    /** Due cards first, then today's remaining new cards. */
-    fun queue(now: Long = System.currentTimeMillis()): List<Card> {
-        val due = cards
-            .mapNotNull { card -> load(card)?.takeIf { it.dueAt <= now }?.let { card to it.dueAt } }
-            .sortedBy { it.second }
-            .map { it.first }
-        val fresh = cards.filter { load(it) == null }.take(NEW_CARDS_PER_DAY - newCardsToday())
-        return due + fresh
+    fun cardsIn(section: Section?): List<Card> =
+        if (section == null) cards else cards.filter { sectionOf(it) == section }
+
+    fun isKnown(card: Card): Boolean = prefs.getBoolean(KEY_KNOWN + card.word, false)
+
+    fun markKnown(card: Card, known: Boolean) {
+        prefs.edit().putBoolean(KEY_KNOWN + card.word, known).apply()
     }
-
-    /** SM-2, same as the web app, with "Otra vez" = 0 and "Bien" = 4. */
-    fun review(card: Card, knewIt: Boolean, now: Long = System.currentTimeMillis()) {
-        val previous = load(card)
-        if (previous == null) countNewCard()
-        val state = previous ?: Srs(ease = 2.5, interval = 0, reps = 0, dueAt = now)
-
-        val next = if (!knewIt) {
-            state.copy(interval = 0, reps = 0, dueAt = now + RETRY_MILLIS)
-        } else {
-            val reps = state.reps + 1
-            val interval = when (reps) {
-                1 -> 1
-                2 -> 6
-                else -> (state.interval * state.ease).roundToInt()
-            }
-            state.copy(interval = interval, reps = reps, dueAt = now + interval * DAY_MILLIS)
-        }
-        prefs.edit()
-            .putString(card.word, "${next.ease}|${next.interval}|${next.reps}|${next.dueAt}")
-            .apply()
-    }
-
-    /** Cards already seen at least once; the exam draws from these. */
-    fun learned(): List<Card> = cards.filter { load(it) != null }
 
     fun search(query: String): List<Card> {
         val q = normalize(query)
@@ -137,28 +129,7 @@ class Store(private val context: Context) {
         Normalizer.normalize(text.trim().lowercase().replace("ß", "ss"), Normalizer.Form.NFD)
             .replace(MARKS, "")
 
-    private fun load(card: Card): Srs? {
-        val parts = prefs.getString(card.word, null)?.split("|") ?: return null
-        return Srs(parts[0].toDouble(), parts[1].toInt(), parts[2].toInt(), parts[3].toLong())
-    }
-
-    private fun newCardsToday(): Int =
-        if (prefs.getLong(KEY_NEW_DAY, -1) == LocalDate.now().toEpochDay()) {
-            prefs.getInt(KEY_NEW_COUNT, 0)
-        } else {
-            0
-        }
-
-    private fun countNewCard() {
-        prefs.edit()
-            .putLong(KEY_NEW_DAY, LocalDate.now().toEpochDay())
-            .putInt(KEY_NEW_COUNT, newCardsToday() + 1)
-            .apply()
-    }
-
     private companion object {
-        // Card words never start with an underscore, so these cannot collide.
-        const val KEY_NEW_DAY = "_new_day"
-        const val KEY_NEW_COUNT = "_new_count"
+        const val KEY_KNOWN = "known_"
     }
 }

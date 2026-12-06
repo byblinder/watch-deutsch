@@ -3,35 +3,31 @@ package app.watchdeutsch
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -48,8 +44,6 @@ import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val translator = PhraseTranslator()
@@ -69,15 +63,24 @@ class MainActivity : ComponentActivity() {
                     SwipeDismissableNavHost(navController = nav, startDestination = "home") {
                         composable("home") {
                             HomeScreen(
-                                store = store,
-                                onCards = { nav.navigate("cards") },
+                                onWords = { nav.navigate("words") },
                                 onSearch = { nav.navigate("search") },
-                                onExam = { nav.navigate("exam") },
+                                onExam = { nav.navigate("exams") },
                                 onSituations = { nav.navigate("situations") },
                             )
                         }
-                        composable("cards") { CardsScreen(store) }
-                        composable("exam") { ExamScreen(store) }
+                        composable("words") {
+                            SectionsScreen(store, "Palabras", showKnown = false) { nav.navigate("words/$it") }
+                        }
+                        composable("words/{section}") { entry ->
+                            WordsScreen(store, sectionArg(entry.arguments!!.getString("section")!!))
+                        }
+                        composable("exams") {
+                            SectionsScreen(store, "Examen", showKnown = true, includeAll = true) { nav.navigate("exam/$it") }
+                        }
+                        composable("exam/{section}") { entry ->
+                            ExamScreen(store, sectionArg(entry.arguments!!.getString("section")!!))
+                        }
                         composable("search") { SearchScreen(store, translator) }
                         composable("situations") {
                             SituationsScreen(store) { index -> nav.navigate("situation/$index") }
@@ -93,26 +96,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HomeScreen(store: Store, onCards: () -> Unit, onSearch: () -> Unit, onExam: () -> Unit, onSituations: () -> Unit) {
-    var pending by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) { pending = withContext(Dispatchers.Default) { store.queue().size } }
+private fun HomeScreen(onWords: () -> Unit, onSearch: () -> Unit, onExam: () -> Unit, onSituations: () -> Unit) {
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxWidth()) {
             item {
+                Button(onClick = onWords, modifier = Modifier.fillMaxWidth(), label = { Text("Palabras") })
+            }
+            item {
                 Button(
-                    onClick = onCards,
+                    onClick = onExam,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Tarjetas") },
-                    secondaryLabel = {
-                        Text(
-                            when (val count = pending) {
-                                null -> " "
-                                0 -> "Al día"
-                                else -> "$count hoy"
-                            },
-                        )
-                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    label = { Text("Examen") },
                 )
             }
             item {
@@ -121,14 +117,6 @@ private fun HomeScreen(store: Store, onCards: () -> Unit, onSearch: () -> Unit, 
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     label = { Text("¿Cómo se dice?") },
-                )
-            }
-            item {
-                Button(
-                    onClick = onExam,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                    label = { Text("Examen") },
                 )
             }
             item {
@@ -189,89 +177,69 @@ private fun PhrasesScreen(situation: Situation) {
     }
 }
 
+/** Nav argument for a section: its enum name, or "all" for every card. */
+private fun sectionArg(arg: String): Section? = if (arg == "all") null else Section.valueOf(arg)
+
 @Composable
-private fun CardsScreen(store: Store) {
-    val queue = remember { store.queue().toMutableStateList() }
-    var flipped by remember { mutableStateOf(false) }
-    val card = queue.firstOrNull()
+private fun SectionsScreen(
+    store: Store,
+    title: String,
+    showKnown: Boolean,
+    includeAll: Boolean = false,
+    onOpen: (String) -> Unit,
+) {
     val list = rememberScalingLazyListState()
-    var drag by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(card, flipped) { list.scrollToItem(0) }
-
-    fun answer(knewIt: Boolean) {
-        val current = card ?: return
-        store.review(current, knewIt)
-        queue.removeAt(0)
-        if (!knewIt) queue.add(current)
-        flipped = false
-    }
-
     ScreenScaffold(scrollState = list) { padding ->
-        ScalingLazyColumn(
-            state = list,
-            contentPadding = padding,
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(drag.roundToInt(), 0) }
-                // Swipe right = knew it, left = again. Consuming the drag keeps swipe-to-dismiss out.
-                .pointerInput(card) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (abs(drag) > size.width / 5) answer(knewIt = drag > 0)
-                            drag = 0f
-                        },
-                        onDragCancel = { drag = 0f },
-                    ) { change, amount ->
-                        change.consume()
-                        drag += amount
-                    }
-                },
-        ) {
-            if (card == null) {
-                item { Text("¡Listo por hoy!", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                return@ScalingLazyColumn
-            }
-            item {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !flipped) { flipped = true }
-                        .padding(vertical = 12.dp),
-                ) {
-                    Text(card.german, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    if (!flipped) {
-                        Text("Toca para ver", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            if (flipped) {
-                item {
-                    Text(
-                        card.translation,
-                        fontSize = 17.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                item { Text(card.example, fontSize = 14.sp, textAlign = TextAlign.Center) }
-                item {
-                    Text(
-                        card.exampleTranslation,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            item {
-                Text(
-                    "← Otra · Bien →",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+        ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxWidth()) {
+            item { Text(title, fontWeight = FontWeight.Bold) }
+            val entries = (if (includeAll) listOf<Section?>(null) else emptyList()) + Section.entries
+            items(entries) { section ->
+                val cards = store.cardsIn(section)
+                Button(
+                    onClick = { onOpen(section?.name ?: "all") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    label = { Text(section?.title ?: "Todo") },
+                    secondaryLabel = {
+                        Text(
+                            if (showKnown) "${cards.count { store.isKnown(it) }}/${cards.size} sabidas"
+                            else "${cards.size} tarjetas",
+                        )
+                    },
                 )
             }
+        }
+    }
+}
+
+/** One card per page: scroll down for the next card, up for the previous one. */
+@Composable
+private fun WordsScreen(store: Store, section: Section?) {
+    val cards = remember { store.cardsIn(section) }
+    val pager = rememberPagerState { cards.size }
+    VerticalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+        val card = cards[page]
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+        ) {
+            Text(
+                "${page + 1}/${cards.size}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(card.german, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(card.translation, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+            Text(card.example, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                card.exampleTranslation,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -284,12 +252,13 @@ private const val EXAM_SIZE = 10
 private class Question(val card: Card, val options: List<String>)
 
 @Composable
-private fun ExamScreen(store: Store) {
+private fun ExamScreen(store: Store, section: Section?) {
     var round by remember { mutableIntStateOf(0) }
+    val pool = remember { store.cardsIn(section) }
     val questions = remember(round) {
-        val learned = store.learned().shuffled().take(EXAM_SIZE)
-        learned.map { card ->
-            val wrong = store.cards
+        // Cards not yet answered correctly come first.
+        pool.shuffled().sortedBy { store.isKnown(it) }.take(EXAM_SIZE).map { card ->
+            val wrong = pool
                 .filter { it.translation != card.translation }
                 .shuffled()
                 .take(3)
@@ -298,29 +267,34 @@ private fun ExamScreen(store: Store) {
         }
     }
     var index by remember { mutableIntStateOf(0) }
-    var score by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf<String?>(null) }
+    var missed by remember(round) { mutableStateOf(emptyList<Card>()) }
     val list = rememberScalingLazyListState()
     LaunchedEffect(index) { list.scrollToItem(0) }
 
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxWidth()) {
-            if (questions.isEmpty()) {
-                item {
-                    Text(
-                        "Aprende tarjetas primero",
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                return@ScalingLazyColumn
-            }
             if (index >= questions.size) {
                 item { Text("Resultado", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                item { Text("$score / ${questions.size}", fontSize = 28.sp, color = MaterialTheme.colorScheme.primary) }
+                item {
+                    Text(
+                        "${questions.size - missed.size} / ${questions.size}",
+                        fontSize = 28.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (missed.isNotEmpty()) {
+                    item { Text("Repasar:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(missed) { card ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 4.dp)) {
+                            Text(card.german, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text(card.translation, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
                 item {
                     Button(
-                        onClick = { round++; index = 0; score = 0 },
+                        onClick = { round++; index = 0 },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Repetir") },
                     )
@@ -342,7 +316,8 @@ private fun ExamScreen(store: Store) {
                     onClick = {
                         if (chosen == null) {
                             chosen = option
-                            if (correct) score++
+                            store.markKnown(question.card, correct)
+                            if (!correct) missed = missed + question.card
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
