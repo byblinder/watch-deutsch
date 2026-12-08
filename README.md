@@ -1,37 +1,37 @@
 # Watch Deutsch
 
-App de [Wear OS](https://wearos.google.com) para aprender alemán desde la muñeca: 790 tarjetas alemán–español y exámenes rápidos. Funciona sin móvil y sin conexión.
+A [Wear OS](https://wearos.google.com) app to learn German from your wrist: 790 German–Spanish cards and quick exams. Works without a phone and offline. The app interface is in Spanish.
 
-## Qué hace
+## Features
 
-**Palabras.** Una tarjeta por pantalla: palabra (con der/die/das), traducción y frase de ejemplo. Desliza arriba o abajo para cambiar.
+**Palabras (words).** One card per screen: word (with der/die/das), translation and example sentence. Swipe up or down to move between cards.
 
-**Examen.** 15 preguntas con cuatro opciones, de un grupo o de todo. Salen primero las que aún no sabes; al acabar puedes reintentar solo los fallos.
+**Examen (exam).** 15 multiple-choice questions with four options, from one group or from everything. Cards you don't know yet come first; at the end you can retry only the ones you missed.
 
-Grupos por artículo (der, die, das) y 24 temas: verbos, frases básicas, comida, números, viajes, trámites…
+Cards are grouped by article (der, die, das) and into 24 topics: verbs, basic phrases, food, numbers, travel, paperwork and more.
 
-## Instalación
+## Installation
 
-Requisitos:
+Requirements:
 
-- Reloj con Wear OS (Android 13 / API 33 o superior), ARM de 32 bits. Probado en Galaxy Watch FE.
-- JDK 17 o superior, Android SDK (API 37) y `adb`.
+- A Wear OS watch (Android 13 / API 33 or later), 32-bit ARM. Tested on Galaxy Watch FE.
+- JDK 17 or later, Android SDK (API 37) and `adb`.
 
-Activa la depuración inalámbrica en el reloj, conéctalo y compila:
+Turn on wireless debugging on the watch, connect and build:
 
 ```bash
 git clone https://github.com/byblinder/watch-deutsch
 cd watch-deutsch
-adb pair IP:PUERTO      # solo la primera vez
-adb connect IP:PUERTO
+adb pair IP:PORT      # first time only
+adb connect IP:PORT
 ./gradlew installRelease
 ```
 
-La app aparece como **Deutsch**. El APK se firma con la clave de depuración: sirve para instalarlo en tu reloj, no para publicarlo en Play Store.
+The app shows up as **Deutsch**. The APK is signed with the debug key: fine for your own watch, not for publishing on the Play Store.
 
-## Añadir tarjetas
+## Adding cards
 
-Edita [`app/src/main/assets/cards.json`](app/src/main/assets/cards.json) y vuelve a instalar:
+Edit [`app/src/main/assets/cards.json`](app/src/main/assets/cards.json) and install again:
 
 ```json
 {
@@ -44,12 +44,12 @@ Edita [`app/src/main/assets/cards.json`](app/src/main/assets/cards.json) y vuelv
 }
 ```
 
-`article` es `"der"`, `"die"`, `"das"` o `null`. Una `category` nueva crea un grupo nuevo.
+`article` is `"der"`, `"die"`, `"das"` or `null`. A new `category` creates a new group.
 
-## Código
+## Code
 
-Kotlin y Jetpack Compose para Wear OS. Dos archivos: [`MainActivity.kt`](app/src/main/java/app/watchdeutsch/MainActivity.kt) (pantallas) y [`Store.kt`](app/src/main/java/app/watchdeutsch/Store.kt) (tarjetas y progreso).
+Kotlin and Jetpack Compose for Wear OS. Two files: [`MainActivity.kt`](app/src/main/java/app/watchdeutsch/MainActivity.kt) (screens) and [`Store.kt`](app/src/main/java/app/watchdeutsch/Store.kt) (cards and progress).
 
-## Licencia
+## License
 
 MIT
