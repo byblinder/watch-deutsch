@@ -20,8 +20,8 @@ Requirements:
 Turn on wireless debugging on the watch, connect and build:
 
 ```bash
-git clone https://github.com/byblinder/watch-deutsch
-cd watch-deutsch
+git clone https://github.com/byblinder/WatchDeutsch
+cd WatchDeutsch
 adb pair IP:PORT      # first time only
 adb connect IP:PORT
 ./gradlew installRelease
