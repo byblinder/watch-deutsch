@@ -1,4 +1,4 @@
-# Watch Deutsch
+# WatchDeutsch
 
 A [Wear OS](https://wearos.google.com) app to learn German from your wrist: 790 German–Spanish cards and quick exams. Works without a phone and offline. The app interface is in Spanish.
 
